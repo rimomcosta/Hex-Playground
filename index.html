@@ -1,0 +1,753 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hex Playground</title>
+  <!-- Load Capstone.js Disassembly Framework -->
+  <script src="https://cdn.jsdelivr.net/npm/@alexaltea/capstone-js@3.0.5/dist/capstone.min.js"></script>
+  <style>
+    /* ---------- RESET & BASICS ---------- */
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; font-family: system-ui, sans-serif; background: #fff; }
+    header { background: #111; color: #fff; padding: .5rem 1rem; }
+    h1 { margin: 0; font-size: 1.5rem; }
+
+    /* ---------- CONTROL PANEL ---------- */
+    #controls { padding: .5rem 1rem; background: #f4f4f4; border-bottom: 1px solid #ccc; display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; justify-content: space-between; }
+    .platform-picker, .header-options { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }
+    .header-options { padding: .4rem .6rem; background: #e8e8e8; border-radius: 4px; }
+    .header-options label { display: flex; gap: .3rem; align-items: center; cursor: pointer; user-select: none; }
+    .editor-controls { display: flex; gap: .5rem; }
+    .editor-controls button { padding: .4rem .8rem; border: 1px solid #ccc; background: #fff; border-radius: 4px; cursor: pointer; font-size: .9rem; }
+    .editor-controls button:hover { background: #f0f0f0; }
+    .editor-controls button:active { background: #e0e0e0; }
+
+    /* ---------- LAYOUT ---------- */
+    main { display: flex; height: calc(100% - 188px); } /* Adjusted height for new bar */
+    #hexEditor { width: 60%; display: flex; flex-direction: column; overflow-y: auto; }
+    #hexDisplay { padding: 1rem; font-family: "Courier New", monospace; font-size: 14px; line-height: 1.8; }
+
+    /* ---------- DIDACTIC HEADER STYLES ---------- */
+    .header-field-line { display: flex; align-items: center; margin-bottom: 4px; padding: 2px 0; border-radius: 3px; }
+    .header-field-line:hover { background-color: #f7f7f9; }
+    .offset-marker { width: 90px; color: #666; font-size: 12px; user-select: none; margin-right: 1rem; flex-shrink: 0; }
+    .header-field-bytes { padding: 2px 6px; border-radius: 3px; border: 1px solid #ddd; background: #f0f0f0; margin-right: 1rem; font-size: 14px; text-align: center; }
+    .header-field-comment { color: #555; font-style: italic; user-select: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .dynamic-field { background-color: #d4edda !important; border-color: #c3e6cb !important; font-weight: bold; }
+
+    /* ---------- NEW: COLLAPSIBLE HEADER STYLES ---------- */
+    .collapsible-header {
+        font-family: "Courier New", monospace;
+        font-size: 14px;
+        cursor: pointer;
+        user-select: none;
+        display: flex;
+        align-items: center;
+        padding: 4px 2px;
+        border-radius: 3px;
+        margin-bottom: 5px;
+    }
+    .collapsible-header:hover {
+        background-color: #f7f7f9;
+    }
+    .toggle-icon {
+        width: 1.5em;
+        font-family: system-ui, sans-serif;
+        color: #666;
+    }
+    .collapsible-content {
+        padding-left: 1.5em; /* Indent content */
+    }
+    .collapsible-content.collapsed {
+        display: none;
+    }
+    .section-label { /* For "--- Your Code ---" separator */
+        margin-top: 1rem;
+        margin-bottom: .5rem;
+    }
+
+    /* USER CODE EDITOR */
+    #editorWrapper { display: flex; border: 1px solid #ccc; border-radius: 4px; background: #fdfdfd; }
+    #lineNumbers {
+        font-family: "Courier New", monospace;
+        font-size: 14px;
+        line-height: 1.8; /* Must match editor */
+        padding: .5rem;
+        background: #f7f7f7;
+        color: #aaa;
+        user-select: none;
+        text-align: right;
+        border-right: 1px solid #e0e0e0;
+        white-space: pre;
+    }
+    #hexCodeEditor {
+        width: 100%;
+        min-height: 160px;
+        margin-top: 0;
+        font-family: "Courier New", monospace;
+        font-size: 14px;
+        padding: .5rem;
+        border: none; /* Border is now on the wrapper */
+        resize: vertical;
+        line-height: 1.8;
+        letter-spacing: .05em;
+        text-transform: uppercase;
+        background: transparent;
+        outline: none;
+        white-space: pre-wrap;
+        overflow-wrap: break-word;
+        overflow-y: auto;
+    }
+    #hexCodeEditor:empty::before { content: "Type or paste hex code. Right-click a pair to mark it."; text-transform: none; color: #aaa; }
+
+    /* ---------- ASM PANEL ---------- */
+    #asmPanel { width: 40%; display: flex; flex-direction: column; border-left: 1px solid #ccc; }
+    #legend { padding: .5rem 1rem; background: #f8f8f8; border-bottom: 1px solid #ddd; display: flex; gap: 1rem; font-size: .9rem; flex-wrap: wrap; }
+    .legend-item { display: flex; align-items: center; gap: .3rem; }
+    .legend-color { display: inline-block; width: 12px; height: 12px; border: 1px solid #aaa; }
+    #asmOutput { flex: 1; width: 100%; resize: none; border: none; padding: 1rem; font-family: "Courier New", monospace; font-size: 14px; line-height: 1.4; background: #fafafa; color: #444; }
+
+    /* ---------- FOOTER ---------- */
+    footer { padding: .4rem 1rem; background: #f4f4f4; border-top: 1px solid #ccc; font-size: .9rem; color: #555; display: flex; justify-content: space-between; align-items: center; }
+    #statusBar { font-family: "Courier New", monospace; font-size: .85rem; }
+    
+    /* ---------- COLOR MARKER & CONTEXT MENU STYLES ---------- */
+    .color-marker { padding: 1px 0; border-radius: 3px; cursor: pointer; }
+    .color-marker-1 { background-color: #f8d7da; } /* Red */
+    .color-marker-2 { background-color: #fff3cd; } /* Yellow */
+    .color-marker-3 { background-color: #d1ecf1; } /* Blue */
+    .color-marker-4 { background-color: #d4edda; } /* Green */
+    .color-marker-5 { background-color: #e2d9f3; } /* Purple */
+    .color-marker-6 { background-color: #fde2e4; } /* Pink */
+    .color-marker-7 { background-color: #fed9b7; } /* Orange */
+    .color-marker-8 { background-color: #d6d8db; } /* Gray */
+
+    #colorContextMenu { position: absolute; background: #fff; border: 1px solid #ccc; box-shadow: 0 2px 8px rgba(0,0,0,0.15); border-radius: 4px; padding: 5px; display: none; z-index: 1000; }
+    .color-swatch-container { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
+    .color-swatch { width: 24px; height: 24px; border-radius: 3px; cursor: pointer; border: 1px solid rgba(0,0,0,0.1); }
+    .color-swatch:hover { transform: scale(1.1); border-color: #000; }
+    #clearColorBtn { grid-column: 1 / -1; margin-top: 5px; padding: 4px; font-size: 12px; text-align: center; background: #f0f0f0; border-radius: 3px; cursor: pointer; }
+    #clearColorBtn:hover { background: #e0e0e0; }
+
+    /* --- CHEATSHEET STYLES --- */
+    #cheatsheet-bar { padding: .5rem 1rem; background: #e9ecef; border-bottom: 1px solid #ccc; display: flex; gap: .5rem; align-items: center; }
+    #cheatsheet-bar button { background: #6c757d; color: white; border: none; padding: .3rem .7rem; border-radius: 4px; cursor: pointer; font-size: .85rem; }
+    #cheatsheet-bar button:hover { background: #5a6268; }
+
+    .modal-overlay { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); z-index: 2000; display: none; justify-content: center; align-items: center; }
+    .modal-content { background: #fff; padding: 1.5rem 2rem; border-radius: 8px; max-width: 800px; max-height: 80vh; overflow-y: auto; position: relative; }
+    .modal-close { position: absolute; top: 10px; right: 15px; font-size: 2rem; line-height: 1; border: none; background: none; cursor: pointer; color: #888; }
+    .modal-content h2 { margin-top: 0; border-bottom: 2px solid #eee; padding-bottom: .5rem; }
+    .modal-content h3 { margin-top: 1.8rem; border-bottom: 1px solid #e0e0e0; padding-bottom: .4rem; }
+    .modal-content p { color: #444; line-height: 1.6; }
+    .modal-content table { width: 100%; border-collapse: collapse; margin-top: 1rem; font-size: 14px; }
+    .modal-content th, .modal-content td { border: 1px solid #ddd; padding: 8px 10px; text-align: left; vertical-align: top; }
+    .modal-content th { background-color: #f8f9fa; }
+    .modal-content td code { background-color: #e9ecef; padding: 2px 4px; border-radius: 3px; font-family: "Courier New", monospace; color: #c82828; }
+  </style>
+</head>
+<body>
+  <header><h1>Hex Playground</h1></header>
+
+  <section id="controls">
+    <div class="platform-picker"><span>Target Platform:</span><label><input type="radio" name="platform" value="linux-x64" checked> Linux x86‑64</label><label><input type="radio" name="platform" value="mac-x64"> macOS x86‑64</label><label><input type="radio" name="platform" value="mac-arm64"> macOS ARM64</label></div>
+    <div class="header-options"><span>Header Flags:</span><label><input type="checkbox" id="executableBit" checked> X</label><label><input type="checkbox" id="writableBit" checked> W</label><label><input type="checkbox" id="readableBit" checked> R</label></div>
+    <div class="editor-controls"><button id="newProgramBtn">New Program</button><button id="loadExampleBtn">Load Example</button></div>
+  </section>
+
+  <section id="cheatsheet-bar">
+    <span>Cheatsheets:</span>
+    <button id="opcodes-btn">Opcodes & Logic</button>
+    <button id="syscalls-btn">Linux Syscalls (x86-64)</button>
+    <button id="registers-btn">Registers & Conventions</button>
+  </section>
+
+  <main>
+    <div id="hexEditor">
+      <div id="hexDisplay">
+        <div id="headerContainer"></div>
+        <div class="section-label">─── Your Code ───</div>
+        <div id="editorWrapper">
+            <div id="lineNumbers"></div>
+            <div id="hexCodeEditor" contenteditable="true" spellcheck="false"></div>
+        </div>
+      </div>
+    </div>
+    <div id="asmPanel">
+      <div id="legend">
+        <span class="legend-item"><span class="legend-color" style="background: #f0f0f0;"></span> Static Header</span>
+        <span class="legend-item"><span class="legend-color" style="background: #d4edda;"></span> Dynamic Header</span>
+        <span class="legend-item"><span class="legend-color" style="background: #fdfdfd;"></span> Your Code</span>
+      </div>
+      <textarea id="asmOutput" readonly placeholder="Assembly preview…"></textarea>
+    </div>
+  </main>
+
+  <footer>
+    <p>Ctrl+S to save • Hover over header fields for details • Right-click code to mark</p>
+    <span id="statusBar">Offset: 0x00000000</span>
+  </footer>
+  
+  <div id="cheatsheetModal" class="modal-overlay">
+    <div class="modal-content">
+      <button id="modalCloseBtn" class="modal-close">×</button>
+      <div id="modalBody"></div>
+    </div>
+  </div>
+
+  <script>
+    /* -------------------------------------------------- DATA DEFINITIONS -------------------------------------------------- */
+    const elfHeaderFields = [ { offset: 0x00, size: 4, name: 'e_ident_magic', description: 'Magic number (0x7F + "ELF") which identifies the file as an ELF file.', dynamic: false }, { offset: 0x04, size: 1, name: 'e_ident_class', description: 'EI_CLASS: Identifies the architecture (0x01 for 32-bit, 0x02 for 64-bit).', dynamic: false }, { offset: 0x05, size: 1, name: 'e_ident_data', description: 'EI_DATA: Specifies the data encoding (0x01 for little-endian, 0x02 for big-endian).', dynamic: false }, { offset: 0x06, size: 1, name: 'e_ident_version', description: 'EI_VERSION: Must be EV_CURRENT (0x01).', dynamic: false }, { offset: 0x07, size: 1, name: 'e_ident_osabi', description: 'EI_OSABI: Identifies the target operating system ABI (0x00 for System V).', dynamic: true }, { offset: 0x08, size: 8, name: 'e_ident_padding', description: 'Unused padding bytes.', dynamic: false }, { offset: 0x10, size: 2, name: 'e_type', description: 'Object file type (e.g., 0x02 for ET_EXEC - an executable file).', dynamic: false }, { offset: 0x12, size: 2, name: 'e_machine', description: 'Specifies the target instruction set architecture (e.g., 0x3E for x86-64).', dynamic: true }, { offset: 0x14, size: 4, name: 'e_version', description: 'Set to 1 for the original version of ELF.', dynamic: false }, { offset: 0x18, size: 8, name: 'e_entry', description: 'The virtual address to which the system first transfers control, thus starting the process.', dynamic: true }, { offset: 0x20, size: 8, name: 'e_phoff', description: 'Points to the start of the program header table. 0x40 for a standard 64-byte ELF header.', dynamic: false }, { offset: 0x28, size: 8, name: 'e_shoff', description: 'Points to the start of the section header table. 0 for this minimal executable.', dynamic: false }, { offset: 0x30, size: 4, name: 'e_flags', description: 'Processor-specific flags associated with the file.', dynamic: false }, { offset: 0x34, size: 2, name: 'e_ehsize', description: 'The ELF header\'s size in bytes (64).', dynamic: false }, { offset: 0x36, size: 2, name: 'e_phentsize', description: 'The size in bytes of one entry in the file\'s program header table (56).', dynamic: false }, { offset: 0x38, size: 2, name: 'e_phnum', description: 'The number of entries in the program header table (1 for this minimal executable).', dynamic: false }, { offset: 0x3A, size: 2, name: 'e_shentsize', description: 'A section header\'s size in bytes.', dynamic: false }, { offset: 0x3C, size: 2, name: 'e_shnum', description: 'The number of entries in the section header table.', dynamic: false }, { offset: 0x3E, size: 2, name: 'e_shstrndx', description: 'The section header table index of the entry associated with the section name string table.', dynamic: false }, ];
+    const programHeaderFields = [ { offset: 0x40, size: 4, name: 'p_type', description: 'Identifies what kind of segment this entry describes (e.g., 0x01 for PT_LOAD).', dynamic: false }, { offset: 0x44, size: 4, name: 'p_flags', description: 'Segment-dependent flags (Read, Write, Execute).', dynamic: true }, { offset: 0x48, size: 8, name: 'p_offset', description: 'The offset from the beginning of the file where the data for this segment resides.', dynamic: false }, { offset: 0x50, size: 8, name: 'p_vaddr', description: 'The virtual address at which the first byte of this segment should reside in memory.', dynamic: true }, { offset: 0x58, size: 8, name: 'p_paddr', description: 'On systems where physical addressing is relevant, this member is reserved for the segment\'s physical address.', dynamic: true }, { offset: 0x60, size: 8, name: 'p_filesz', description: 'The number of bytes in the file image of the segment.', dynamic: true }, { offset: 0x68, size: 8, name: 'p_memsz', description: 'The number of bytes in the memory image of the segment.', dynamic: true }, { offset: 0x70, size: 8, name: 'p_align', description: 'Specifies the alignment constraint for the segment in memory (e.g., 0x1000 for page alignment).', dynamic: false }, ];
+    const allHeaderFields = [...elfHeaderFields, ...programHeaderFields];
+
+    /* -------------------------------------------------- CONSTANTS & STATE -------------------------------------------------- */
+    const ELF_HEADER_SIZE = 0x40;
+    const PROGRAM_HEADER_SIZE = 0x38;
+    const HEADER_TOTAL = ELF_HEADER_SIZE + PROGRAM_HEADER_SIZE;
+    const platformConfigs = { "linux-x64":{machine:0x3e,osabi:0x00,baseAddr:0x400000,entryOffset:HEADER_TOTAL},"mac-x64":{machine:0x3e,osabi:0x00,baseAddr:0x100000000,entryOffset:HEADER_TOTAL},"mac-arm64":{machine:0xb7,osabi:0x00,baseAddr:0x100000000,entryOffset:HEADER_TOTAL}};
+    let fullBinary = new Uint8Array(0);
+    let colorMap = new Map();
+    let lastFormattedHex = '';
+
+    /* -------------------------------------------------- DOM ELEMENTS -------------------------------------------------- */
+    const headerContainer=document.getElementById("headerContainer"),hexCodeEditor=document.getElementById("hexCodeEditor"),asmOutput=document.getElementById("asmOutput"),statusBar=document.getElementById("statusBar"),platformRadios=document.querySelectorAll("input[name='platform']"),newProgramBtn=document.getElementById("newProgramBtn"),loadExampleBtn=document.getElementById("loadExampleBtn"),executableBit=document.getElementById("executableBit"),writableBit=document.getElementById("writableBit"),readableBit=document.getElementById("readableBit"),lineNumbersEl=document.getElementById("lineNumbers");
+    
+    /* -------------------------------------------------- UTILITIES -------------------------------------------------- */
+    const writeUint64LE=(v,o,val)=>{for(let i=0;i<8;i++){v[o+i]=Number(BigInt(val)>>BigInt(i*8)&255n);}};
+    const writeUint32LE=(v,o,val)=>{for(let i=0;i<4;i++){v[o+i]=(val>>(i*8))&0xff;}};
+    const stripToHexOnly=s=>s.replace(/[^0-9a-fA-F]/gi,'');
+    const sanitizeHexInput = s => s.replace(/[^0-9a-fA-F\s\n]/gi, '');
+
+    /* -------------------------------------------------- HEADER TEMPLATE -------------------------------------------------- */
+    function headerTemplate(platform){const c=platformConfigs[platform];let f=0;if(readableBit.checked)f|=4;if(writableBit.checked)f|=2;if(executableBit.checked)f|=1;const t=[0x7f,0x45,0x4c,0x46,0x02,0x01,0x01,c.osabi,0,0,0,0,0,0,0,0,0x02,0,c.machine&0xff,(c.machine>>8)&0xff,0x01,0,0,0,0,0,0,0,0,0,0,0,0x40,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0x40,0,0x38,0,0x01,0,0,0,0,0,0,0,0x01,0,0,0,f,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0x00,0x10,0,0,0,0,0,0];return Uint8Array.from(t);}
+
+    /* -------------------------------------------------- RENDERING -------------------------------------------------- */
+    // MODIFIED: This function now creates collapsible sections
+    function renderHeaderView() {
+        headerContainer.innerHTML = "";
+
+        const createCollapsibleSection = (title, fields, isInitiallyCollapsed = true) => {
+            const sectionWrapper = document.createElement('div');
+            
+            const header = document.createElement("div");
+            header.className = "collapsible-header";
+            header.innerHTML = `<span class="toggle-icon">${isInitiallyCollapsed ? '▶' : '▼'}</span><span class="header-text">${title}</span>`;
+            
+            const content = document.createElement('div');
+            content.className = 'collapsible-content';
+            if (isInitiallyCollapsed) {
+                content.classList.add('collapsed');
+            }
+            
+            fields.forEach(field => content.appendChild(createFieldLine(field)));
+
+            sectionWrapper.appendChild(header);
+            sectionWrapper.appendChild(content);
+            headerContainer.appendChild(sectionWrapper);
+        };
+
+        createCollapsibleSection("─── ELF Header (64 bytes) ───", elfHeaderFields);
+        createCollapsibleSection("─── Program Header (56 bytes) ───", programHeaderFields);
+    }
+    
+    function createFieldLine(field) { const line = document.createElement("div"); line.className = "header-field-line"; line.title = field.description; const offset = document.createElement("span"); offset.className = "offset-marker"; offset.textContent = `0x${field.offset.toString(16).padStart(2, '0')}:`; const bytesSpan = document.createElement("span"); bytesSpan.className = "header-field-bytes"; bytesSpan.id = `header-field-${field.name}`; if (field.dynamic) { bytesSpan.classList.add("dynamic-field"); } bytesSpan.textContent = getFormattedBytes(field.offset, field.size); const comment = document.createElement("span"); comment.className = "header-field-comment"; comment.textContent = `# ${field.name}`; line.append(offset, bytesSpan, comment); return line; }
+    function getFormattedBytes(offset, size) { return Array.from(fullBinary.slice(offset, offset + size)) .map(b => b.toString(16).padStart(2, '0').toUpperCase()) .join(' '); }
+    function refreshDynamicHeaderFields() { allHeaderFields.forEach(field => { if (field.dynamic) { const el = document.getElementById(`header-field-${field.name}`); if (el) { el.textContent = getFormattedBytes(field.offset, field.size); } } }); }
+
+    /* -------------------------------------------------- EDITOR & CURSOR -------------------------------------------------- */
+    function getHexCaretPosition() {
+        const selection = window.getSelection();
+        if (!selection.rangeCount || !hexCodeEditor.contains(selection.anchorNode)) return 0;
+        const range = selection.getRangeAt(0);
+        const countRange = document.createRange();
+        countRange.selectNodeContents(hexCodeEditor);
+        countRange.setEnd(range.startContainer, range.startOffset);
+        return stripToHexOnly(countRange.toString()).length;
+    }
+
+    function setHexCaretPosition(hexPos) {
+        let charCount = 0;
+        let targetNode = null;
+        let targetOffset = 0;
+
+        function traverse(node) {
+            if (node.nodeType === Node.TEXT_NODE) {
+                const hexLength = stripToHexOnly(node.textContent).length;
+                if (charCount + hexLength >= hexPos) {
+                    let localOffset = 0;
+                    for(let i = 0; i < node.textContent.length; i++) {
+                        if (/[0-9a-f]/i.test(node.textContent[i])) {
+                           if (charCount === hexPos) {
+                               targetOffset = i;
+                               break;
+                           }
+                           charCount++;
+                        }
+                    }
+                    if(targetOffset === 0 && charCount === hexPos) targetOffset = node.textContent.length;
+                    targetNode = node;
+                    return true; // Found
+                }
+                charCount += hexLength;
+            } else {
+                for (const child of node.childNodes) {
+                    if (traverse(child)) return true; // Found
+                }
+            }
+            return false;
+        }
+
+        traverse(hexCodeEditor);
+        
+        if (targetNode) {
+            const selection = window.getSelection();
+            const range = document.createRange();
+            range.setStart(targetNode, targetOffset);
+            range.collapse(true);
+            selection.removeAllRanges();
+            selection.addRange(range);
+        }
+    }
+    
+    function renderAndStructureEditorContent(text) {
+        const sanitized = sanitizeHexInput(text).toUpperCase();
+        const lines = sanitized.split('\n');
+        let byteIndex = 0;
+        let finalHtml = '';
+
+        lines.forEach((line, lineIndex) => {
+            if (lineIndex > 0) finalHtml += '<br>';
+            const parts = line.trim().split(/\s+/).filter(p => p);
+            parts.forEach((part, partIndex) => {
+                const pairs = part.match(/.{1,2}/g) || [];
+                pairs.forEach(pair => {
+                    const colorClass = colorMap.get(byteIndex);
+                    const className = colorClass ? `class="color-marker ${colorClass}"` : '';
+                    finalHtml += `<span ${className} data-byte-index="${byteIndex}">${pair}</span>`;
+                    byteIndex++;
+                });
+                if (partIndex < parts.length - 1) {
+                    finalHtml += ' ';
+                }
+            });
+        });
+        hexCodeEditor.innerHTML = finalHtml;
+    }
+
+    function handleEditorInput() {
+        const hexCaret = getHexCaretPosition();
+        const currentText = hexCodeEditor.innerText;
+        const rawHex = stripToHexOnly(currentText);
+
+        if (rawHex === lastFormattedHex) {
+            updateStatusBar(); 
+            return;
+        }
+        lastFormattedHex = rawHex;
+
+        const formattedLines = currentText.split('\n')
+            .map(line => stripToHexOnly(line).replace(/(.{2})/g, '$1 ').trim());
+        const newFormattedText = formattedLines.join('\n');
+        
+        renderAndStructureEditorContent(newFormattedText);
+        setHexCaretPosition(hexCaret);
+
+        if (rawHex.length % 2 === 0) {
+            updateUserCode(rawHex);
+        }
+        updateStatusBar();
+        updateLineNumbers();
+    }
+    
+    function updateLineNumbers() {
+        const lines = hexCodeEditor.innerText.split('\n');
+        const lineCount = (lines.length === 1 && lines[0] === '') ? 1 : lines.length;
+        let html = '';
+        let currentOffset = HEADER_TOTAL;
+
+        for (let i = 0; i < lineCount; i++) {
+            html += `<div>0x${currentOffset.toString(16).padStart(8, '0')}</div>`;
+            const byteCount = stripToHexOnly(lines[i] || '').length / 2;
+            currentOffset += byteCount;
+        }
+
+        lineNumbersEl.innerHTML = html;
+    }
+
+    function syncScroll() {
+        lineNumbersEl.style.marginTop = `-${hexCodeEditor.scrollTop}px`;
+    }
+
+    function attachEditorEvents(){
+        hexCodeEditor.addEventListener('input', handleEditorInput);
+        hexCodeEditor.addEventListener('click', updateStatusBar);
+        hexCodeEditor.addEventListener('keyup', updateStatusBar);
+        hexCodeEditor.addEventListener('scroll', syncScroll);
+    }
+
+    function updateStatusBar() {
+        const selection = window.getSelection();
+        if (!selection.rangeCount || !hexCodeEditor.contains(selection.anchorNode)) return;
+        const userRange = selection.getRangeAt(0);
+        const countRange = document.createRange();
+        countRange.selectNodeContents(hexCodeEditor);
+        countRange.setEnd(userRange.startContainer, userRange.startOffset);
+        const hexCharCount = stripToHexOnly(countRange.toString()).length;
+        const byteOffset = Math.floor(hexCharCount / 2);
+        const absoluteAddr = HEADER_TOTAL + byteOffset;
+        statusBar.textContent = `Offset: 0x${absoluteAddr.toString(16).padStart(8, '0')}`;
+    }
+
+    /* -------------------------------------------------- BINARY UPDATE -------------------------------------------------- */
+    function updateUserCode(hexStr){const bytes=new Uint8Array(hexStr.match(/.{2}/g)?.map(h=>parseInt(h,16))||[]);const platform=document.querySelector("input[name='platform']:checked").value;const header=headerTemplate(platform);fullBinary=new Uint8Array(header.length+bytes.length);fullBinary.set(header);fullBinary.set(bytes,header.length);updateHeaders();}
+    function updateHeaders() {
+        const p = document.querySelector("input[name='platform']:checked").value;
+        const c = platformConfigs[p];
+        const u = fullBinary.slice(HEADER_TOTAL); // user code bytes
+        const h = headerTemplate(p); // header template bytes
+
+        const baseAddr = BigInt(c.baseAddr);
+        const entryPoint = baseAddr + BigInt(c.entryOffset);
+        
+        // 1. The size of the program on disk is just headers + user code.
+        const fileSize = h.length + u.length;
+
+        // 2. The size in memory should be LARGER to include a scratchpad/buffer.
+        //    Let's add a generous 4KB (0x1000 bytes) for things like strings, buffers, etc.
+        //    This acts like a simple, uninitialized .bss section.
+        const memSize = fileSize + 0x1000; 
+
+        // 3. Now, write the correct values to the header template.
+        writeUint64LE(h, 0x18, entryPoint);         // e_entry: Where execution starts
+        writeUint64LE(h, 0x50, baseAddr);           // p_vaddr: Where the segment is loaded
+        writeUint64LE(h, 0x58, baseAddr);           // p_paddr: Same as virtual address
+        
+        // 4. CRITICAL FIX: Use the two different sizes for file and memory.
+        writeUint64LE(h, 0x60, BigInt(fileSize));    // p_filesz: The actual size of the data in the file.
+        writeUint64LE(h, 0x68, BigInt(memSize));     // p_memsz: The (larger) total memory to reserve.
+        
+        // Finish up
+        fullBinary.set(h, 0);
+        asmOutput.value = u.length ? disassemble(u) : "";
+        refreshDynamicHeaderFields();
+    }
+    /* -------------------------------------------------- DISASSEMBLER (Capstone.js) -------------------------------------------------- */
+    function disassemble(bytes) {
+      if (!bytes || bytes.length === 0) { return ""; }
+      if (typeof cs === 'undefined') { return "Disassembler library not loaded or still loading..."; }
+      const platform = document.querySelector("input[name='platform']:checked").value;
+      const config = platformConfigs[platform];
+      const startRip = Number(BigInt(config.baseAddr) + BigInt(HEADER_TOTAL));
+      let cs_arch, cs_mode;
+      if (config.machine === 0xb7) { cs_arch = cs.ARCH_ARM64; cs_mode = cs.MODE_ARM; } 
+      else { cs_arch = cs.ARCH_X86; cs_mode = cs.MODE_64; }
+      if (platform.includes('arm64')) { return "Disassembly for ARM64 is not fully supported in this example."; }
+      let asm = "";
+      const disassembler = new cs.Capstone(cs_arch, cs_mode);
+      try {
+          const instructions = disassembler.disasm(bytes, startRip);
+          instructions.forEach(instr => {
+              const addr = `0x${instr.address.toString(16).padStart(8, '0')}:`;
+              asm += `${addr} ${instr.mnemonic} ${instr.op_str}\n`;
+          });
+      } catch (e) {
+          if (e && e.toString().includes("cs_disasm failed with code 0")) { return ""; }
+          console.error("Disassembly failed:", e);
+          return "Disassembly failed.";
+      } finally { disassembler.close(); }
+      return asm.trim();
+    }
+    
+    /* -------------------------------------------------- CONTEXT MENU -------------------------------------------------- */
+    const colorContextMenu = document.createElement('div');
+    colorContextMenu.id = 'colorContextMenu';
+    const swatchContainer = document.createElement('div');
+    swatchContainer.className = 'color-swatch-container';
+    colorContextMenu.appendChild(swatchContainer);
+    for (let i = 1; i <= 8; i++) {
+        const swatch = document.createElement('div');
+        swatch.className = `color-swatch color-marker-${i}`;
+        swatch.dataset.colorClass = `color-marker-${i}`;
+        swatchContainer.appendChild(swatch);
+    }
+    const clearBtn = document.createElement('div');
+    clearBtn.id = 'clearColorBtn';
+    clearBtn.textContent = 'Clear Color';
+    colorContextMenu.appendChild(clearBtn);
+    document.body.appendChild(colorContextMenu);
+
+    function showContextMenu(e, target) {
+        e.preventDefault();
+        const byteIndex = parseInt(target.dataset.byteIndex, 10);
+        if (isNaN(byteIndex)) return;
+        colorContextMenu.style.display = 'block';
+        colorContextMenu.style.left = `${e.pageX}px`;
+        colorContextMenu.style.top = `${e.pageY}px`;
+        const applyColor = (colorClass) => {
+            target.className = target.className.replace(/color-marker-\d+/g, '').trim();
+            if (colorClass) {
+                target.classList.add('color-marker', colorClass);
+                colorMap.set(byteIndex, colorClass);
+            } else {
+                colorMap.delete(byteIndex);
+            }
+            hideMenu();
+        };
+        const swatchClickHandler = (evt) => applyColor(evt.target.dataset.colorClass);
+        const clearClickHandler = () => applyColor(null);
+        const hideMenu = () => {
+            swatchContainer.removeEventListener('click', swatchClickHandler);
+            clearBtn.removeEventListener('click', clearClickHandler);
+            colorContextMenu.style.display = 'none';
+        }
+        swatchContainer.addEventListener('click', swatchClickHandler, { once: true });
+        clearBtn.addEventListener('click', clearClickHandler, { once: true });
+        document.addEventListener('click', hideMenu, { once: true });
+    }
+
+    hexCodeEditor.addEventListener('contextmenu', (e) => {
+        const target = e.target.closest('[data-byte-index]');
+        if (target) { showContextMenu(e, target); }
+    });
+
+    /* --- CHEATSHEET IMPLEMENTATION --- */
+    const cheatsheetModal = document.getElementById('cheatsheetModal');
+    const modalBody = document.getElementById('modalBody');
+    const modalCloseBtn = document.getElementById('modalCloseBtn');
+
+    const cheatsheets = {
+    opcodes: `
+        <h2>Understanding Opcodes & Instruction Encoding</h2>
+        <p>This cheatsheet explains the patterns behind the hex values, focusing on common instructions like <code>mov</code>.</p>
+        
+        <h3>The <code>C7</code> Opcode: Move Immediate Value</h3>
+        <p>The byte <code>C7</code> is the opcode for moving an immediate 32-bit value into a destination. However, <code>C7</code> alone is incomplete. It must be followed by a second byte, called the <b>ModR/M byte</b>, which specifies the destination (a register or a memory location).</p>
+        
+        <h4>The ModR/M Byte: Specifying the Destination</h4>
+        <p>The ModR/M byte is a complex byte that encodes the instruction's operands. For this purpose, the most important rule is:</p>
+        <ul>
+            <li>If the first two bits of the ModR/M byte are <code>11</code>, the destination is a <b>register</b>.</li>
+            <li>If the first two bits are <code>00</code>, <code>01</code>, or <code>10</code>, the destination is a <b>memory address</b>.</li>
+        </ul>
+
+        <h3>The REX Prefix: Enabling 64-bit Mode</h3>
+        <p>In 64-bit mode, most instructions that handle 64-bit data are prefixed with a REX byte (<code>40</code> to <code>4F</code>). This prefix is essential.</p>
+        <ul>
+            <li><code>48</code>: The <b>REX.W</b> prefix. It promotes the operation to 64 bits (e.g., changes <code>mov eax</code> to <code>mov rax</code>).</li>
+            <li><code>49</code>, <code>4C</code>, etc: These are also REX prefixes. They not only set 64-bit mode but are also used to access the extended registers like <code>R8</code> through <code>R15</code>.</li>
+        </ul>
+
+        <hr>
+
+        <h3>Pattern 1: Move Immediate to Register</h3>
+        <p>Here, the ModR/M byte starts with <code>11</code> (binary), which corresponds to hex values <code>C0</code> through <code>CF</code>.</p>
+        <table>
+            <tr><th>Opcode (Hex)</th><th>Assembly (64-bit)</th><th>ModR/M</th><th>Destination</th></tr>
+            <tr><td><code>48 C7 C0 ...</code></td><td>mov rax, imm32</td><td><code>C0</code></td><td>RAX</td></tr>
+            <tr><td><code>48 C7 C1 ...</code></td><td>mov rcx, imm32</td><td><code>C1</code></td><td>RCX</td></tr>
+            <tr><td><code>48 C7 C2 ...</code></td><td>mov rdx, imm32</td><td><code>C2</code></td><td>RDX</td></tr>
+            <tr><td><code>48 C7 C3 ...</code></td><td>mov rbx, imm32</td><td><code>C3</code></td><td>RBX</td></tr>
+            <tr><td><code>48 C7 C4 ...</code></td><td>mov rsp, imm32</td><td><code>C4</code></td><td>RSP</td></tr>
+            <tr><td><code>48 C7 C5 ...</code></td><td>mov rbp, imm32</td><td><code>C5</code></td><td>RBP</td></tr>
+            <tr><td><code>48 C7 C6 ...</code></td><td>mov rsi, imm32</td><td><code>C6</code></td><td>RSI</td></tr>
+            <tr><td><code>48 C7 C7 ...</code></td><td>mov rdi, imm32</td><td><code>C7</code></td><td>RDI</td></tr>
+        </table>
+
+        <h3>Pattern 2: Move Immediate to Memory</h3>
+        <p>Here, the ModR/M byte does <b>not</b> start with <code>11</code>. For example, <code>00</code>-<code>07</code> means "move to the memory address stored in register X".</p>
+        <table>
+            <tr><th>Opcode (Hex)</th><th>Assembly (64-bit)</th><th>ModR/M</th><th>Description</th></tr>
+            <tr><td><code>C7 00 ...</code></td><td>mov dword ptr [rax], imm32</td><td><code>00</code></td><td>Move value to memory at address in RAX.</td></tr>
+            <tr><td><code>C7 01 ...</code></td><td>mov dword ptr [rcx], imm32</td><td><code>01</code></td><td>Move value to memory at address in RCX.</td></tr>
+            <tr><td><code>C7 07 ...</code></td><td>mov dword ptr [rdi], imm32</td><td><code>07</code></td><td>Move value to memory at address in RDI.</td></tr>
+        </table>
+
+        <h3>Other Common Instructions</h3>
+        <table>
+            <tr><th>Opcode (Hex)</th><th>Assembly</th><th>Description</th></tr>
+            <tr><td><code>48 31 C0</code></td><td>xor rax, rax</td><td>The canonical way to set RAX to zero.</td></tr>
+            <tr><td><code>48 31 FF</code></td><td>xor rdi, rdi</td><td>Set RDI to zero.</td></tr>
+            <tr><td><code>48 89 D8</code></td><td>mov rax, rbx</td><td>Copy from register to register.</td></tr>
+            <tr><td><code>48 83 F8 00</code></td><td>cmp rax, 0</td><td>Compare RAX to zero. Sets flags for conditional jumps.</td></tr>
+            <tr><td><code>74 cb</code></td><td>je label</td><td>Jump if Equal (if previous cmp result was zero).</td></tr>
+            <tr><td><code>75 cb</code></td><td>jne label</td><td>Jump if Not Equal.</td></tr>
+            <tr><td><code>50</code></td><td>push rax</td><td>Save RAX on the stack. The opcode is <code>50</code> + register ID.</td></tr>
+            <tr><td><code>58</code></td><td>pop rax</td><td>Restore RAX from the stack. The opcode is <code>58</code> + register ID.</td></tr>
+            <tr><td><code>C3</code></td><td>ret</td><td>Return from a function.</td></tr>
+        </table>
+    `,
+    syscalls: `
+        <h2>Expanded Linux Syscalls (x86-64)</h2>
+        <p>To interact with the OS, you use syscalls. Load the syscall number into <code>RAX</code> and arguments into other registers. The result is usually returned in <code>RAX</code>.</p>
+        <table>
+            <tr><th>Syscall Name</th><th>RAX</th><th>Arg 1 (RDI)</th><th>Arg 2 (RSI)</th><th>Arg 3 (RDX)</th><th>Arg 4 (R10)</th></tr>
+            <tr><td><strong>read</strong></td><td><code>0</code></td><td>File Descriptor</td><td>Pointer to buffer</td><td>Bytes to read</td><td>-</td></tr>
+            <tr><td><strong>write</strong></td><td><code>1</code></td><td>File Descriptor</td><td>Pointer to data</td><td>Bytes to write</td><td>-</td></tr>
+            <tr><td><strong>open</strong></td><td><code>2</code></td><td>Pointer to filename</td><td>Flags</td><td>Mode (permissions)</td><td>-</td></tr>
+            <tr><td><strong>close</strong></td><td><code>3</code></td><td>File Descriptor</td><td>-</td><td>-</td><td>-</td></tr>
+            <tr><td><strong>mmap</strong></td><td><code>9</code></td><td>Address hint (0)</td><td>Length of mapping</td><td>Protection (e.g., 3=RW)</td><td>Flags (e.g., 34=private,anonymous)</td></tr>
+            <tr><td><strong>brk</strong></td><td><code>12</code></td><td>New break address</td><td>-</td><td>-</td><td>-</td></tr>
+            <tr><td><strong>exit</strong></td><td><code>60</code></td><td>Exit Code</td><td>-</td><td>-</td><td>-</td></tr>
+        </table>
+
+        <h3>Standard & New File Descriptors</h3>
+        <p>A file descriptor is just an integer that represents an I/O stream. Every program starts with three standard ones. The <code>open</code> syscall returns a *new* file descriptor (usually the lowest available integer, starting from 3).</p>
+        <table>
+            <tr><th>Descriptor</th><th>Name</th><th>Common Use</th></tr>
+            <tr><td><code>0</code></td><td>Standard Input (stdin)</td><td>Reading keyboard input.</td></tr>
+            <tr><td><code>1</code></td><td>Standard Output (stdout)</td><td>Writing text to the terminal.</td></tr>
+            <tr><td><code>2</code></td><td>Standard Error (stderr)</td><td>Writing error messages to the terminal.</td></tr>
+            <tr><td><code>3, 4, ...</code></td><td>(user defined)</td><td>Represents files you have opened with the <code>open</code> syscall.</td></tr>
+        </table>
+
+        <h3>Syscall Argument Details</h3>
+        <h4><code>open (2)</code></h4>
+        <ul>
+            <li><b>filename (RDI):</b> Must be a pointer to a null-terminated string in memory (e.g., "file.txt\\0").</li>
+            <li><b>flags (RSI):</b> A number that controls the open mode. Common values: <code>0</code> (O_RDONLY), <code>1</code> (O_WRONLY), <code>2</code> (O_RDWR). Flags can be combined.</li>
+        </ul>
+        <h4><code>mmap (9)</code></h4>
+        <ul>
+            <li>The modern way to request memory from the kernel.</li>
+            <li><b>prot (RDX):</b> Protection. <code>1</code>=PROT_READ, <code>2</code>=PROT_WRITE. Combine for Read/Write (<code>3</code>).</li>
+            <li><b>flags (R10):</b> How the mapping works. For a simple private memory buffer, use <code>34</code> (hex for <code>MAP_PRIVATE | MAP_ANONYMOUS</code>).</li>
+            <li><b>Returns:</b> The address of your new memory block in RAX.</li>
+        </ul>
+    `,
+    registers: `
+        <h2>x86-64 Registers & Conventions</h2>
+        <p>Registers are fast CPU storage. The System V AMD64 ABI (used on Linux) defines strict rules for how they must be used, especially in functions.</p>
+        
+        <h3>General Purpose & Syscall Arguments</h3>
+        <table>
+            <tr><th>Register</th><th>Role in Syscalls</th><th>Role in Functions</th></tr>
+            <tr><td><code>RAX</code></td><td>Syscall number</td><td>Return value</td></tr>
+            <tr><td><code>RDI</code></td><td>1st argument</td><td>1st argument</td></tr>
+            <tr><td><code>RSI</code></td><td>2nd argument</td><td>2nd argument</td></tr>
+            <tr><td><code>RDX</code></td><td>3rd argument</td><td>3rd argument</td></tr>
+            <tr><td><code>R10</code></td><td>4th argument</td><td>4th argument</td></tr>
+            <tr><td><code>R8</code></td><td>5th argument</td><td>5th argument</td></tr>
+            <tr><td><code>R9</code></td><td>6th argument</td><td>6th argument</td></tr>
+            <tr><td><code>RCX</code></td><td>(4th arg in Windows)</td><td>Often a loop counter</td></tr>
+            <tr><td><code>RSP</code></td><td>-</td><td>Stack Pointer (points to the top of the stack)</td></tr>
+            <tr><td><code>RIP</code></td><td>-</td><td>Instruction Pointer (points to the next instruction)</td></tr>
+        </table>
+
+        <h3>Register Saving Conventions (Caller vs. Callee)</h3>
+        <p>When you <code>call</code> a function, some registers might be overwritten. The ABI defines who is responsible for saving them.</p>
+        <table>
+            <tr><th>Type</th><th>Registers</th><th>Description</th></tr>
+            <tr><td><strong>Caller-Saved</strong> (Volatile)</td><td><code>RAX, RCX, RDX, RSI, RDI, R8, R9, R10, R11</code></td><td>If the calling function needs the values in these registers after the call returns, it must save them (e.g., using <code>push</code>) before making the <code>call</code>. The called function can freely overwrite them.</td></tr>
+            <tr><td><strong>Callee-Saved</strong> (Non-Volatile)</td><td><code>RBX, RBP, R12, R13, R14, R15</code></td><td>A function that modifies these registers <b>must</b> save their original values at the start and restore them before it returns (e.g., <code>push rbx</code> at start, <code>pop rbx</code> at end).</td></tr>
+        </table>
+
+        <h3>Special Roles in Arithmetic</h3>
+        <p>Some instructions use specific registers implicitly, which is critical for multiplication and division.</p>
+        <table>
+            <tr><th>Instruction</th><th>Description</th></tr>
+            <tr><td><code>mul rbx</code></td><td>Multiplies the 64-bit value in <b>RAX</b> by the value in RBX. The 128-bit result is stored across two registers:<br>• <b>RDX:</b> The most significant 64 bits.<br>• <b>RAX:</b> The least significant 64 bits.</td></tr>
+            <tr><td><code>div rbx</code></td><td>Divides the 128-bit value in <b>RDX:RAX</b> by the value in RBX.<br>• <b>RAX:</b> Stores the resulting quotient.<br>• <b>RDX:</b> Stores the resulting remainder.<br><b>Crucial:</b> For 64-bit division, you must zero out RDX (<code>xor rdx, rdx</code>) before the <code>div</code> instruction. This is the key to the modulo operation needed for FizzBuzz.</td></tr>
+        </table>
+    `
+};
+
+    function showCheatsheet(type) {
+        modalBody.innerHTML = cheatsheets[type];
+        cheatsheetModal.style.display = 'flex';
+    }
+
+    function hideCheatsheet() {
+        cheatsheetModal.style.display = 'none';
+        modalBody.innerHTML = '';
+    }
+    
+    document.getElementById('opcodes-btn').addEventListener('click', () => showCheatsheet('opcodes'));
+    document.getElementById('syscalls-btn').addEventListener('click', () => showCheatsheet('syscalls'));
+    document.getElementById('registers-btn').addEventListener('click', () => showCheatsheet('registers'));
+    
+    modalCloseBtn.addEventListener('click', hideCheatsheet);
+    cheatsheetModal.addEventListener('click', (e) => {
+        if (e.target === cheatsheetModal) {
+            hideCheatsheet();
+        }
+    });
+
+    /* -------------------------------------------------- INITIALISATION + EVENT WIRING -------------------------------------------------- */
+    // NEW: Event listener for collapsible headers
+    headerContainer.addEventListener('click', e => {
+        const header = e.target.closest('.collapsible-header');
+        if (!header) return;
+
+        const content = header.nextElementSibling;
+        if (!content || !content.classList.contains('collapsible-content')) return;
+        
+        const icon = header.querySelector('.toggle-icon');
+        content.classList.toggle('collapsed');
+
+        if (content.classList.contains('collapsed')) {
+            icon.textContent = '▶';
+        } else {
+            icon.textContent = '▼';
+        }
+    });
+
+    function newProgram(){
+        colorMap.clear();
+        hexCodeEditor.innerHTML = '';
+        lastFormattedHex = '';
+        updateUserCode('');
+        renderHeaderView();
+        updateLineNumbers();
+        updateStatusBar();
+    }
+    
+    function loadExample(){
+        // This program writes "Hi\n" to standard output and then exits.
+        // It's a classic example for linux-x64, using syscalls 1 (write) and 60 (exit).
+        const exampleText = `
+48 C7 C0 01 00 00 00
+48 C7 C7 01 00 00 00
+48 C7 C6 A2 00 40 00
+48 C7 C2 03 00 00 00
+0F 05
+48 C7 C0 3C 00 00 00
+48 31 FF
+0F 05
+48 69 0A
+`;
+        colorMap.clear();
+        const hex = stripToHexOnly(exampleText);
+        lastFormattedHex = hex;
+        renderAndStructureEditorContent(exampleText.trim());
+        updateUserCode(hex);
+        renderHeaderView();
+        updateLineNumbers();
+        updateStatusBar();
+    }
+    
+    const handleOptionChange=()=>{const hex=stripToHexOnly(hexCodeEditor.innerText);updateUserCode(hex);};
+    platformRadios.forEach(r=>r.addEventListener('change',handleOptionChange));[executableBit,writableBit,readableBit].forEach(c=>c.addEventListener('change',handleOptionChange));newProgramBtn.addEventListener('click',newProgram);loadExampleBtn.addEventListener('click',loadExample);
+    window.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key==='s'){e.preventDefault();const b=new Blob([fullBinary],{type:'application/octet-stream'});const u=URL.createObjectURL(b);const a=document.createElement('a');a.href=u;a.download='program';a.click();URL.revokeObjectURL(u);}});
+    
+    /* Boot */
+    document.addEventListener('DOMContentLoaded', () => {
+        if (typeof cs !== 'undefined' && cs.MCapstone) {
+            cs.MCapstone.then(() => {
+                attachEditorEvents();
+                loadExample();
+            }).catch(e => {
+                console.error("Failed to initialize Capstone.js", e);
+                attachEditorEvents();
+                loadExample();
+            });
+        } else {
+            console.error("Capstone.js script not loaded.");
+            attachEditorEvents();
+            loadExample();
+        }
+    });
+  </script>
+</body>
+</html>
